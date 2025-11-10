@@ -1,40 +1,32 @@
-import React, { useEffect } from 'react';
+import React from 'react';
+import Button from './Button';
+import Card from './Card';
+import { Award } from 'lucide-react';
+import Confetti from './Confetti';
 
 interface GameCompletionOverlayProps {
+  score: number;
+  onContinue: () => void;
   isSuccess: boolean;
-  onComplete: () => void;
+  buttonText?: string;
 }
 
-const GameCompletionOverlay: React.FC<GameCompletionOverlayProps> = ({ isSuccess, onComplete }) => {
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      onComplete();
-    }, 2000); // Wait 2 seconds before proceeding
-
-    return () => clearTimeout(timer);
-  }, [onComplete]);
-
+const GameCompletionOverlay: React.FC<GameCompletionOverlayProps> = ({ score, onContinue, isSuccess, buttonText }) => {
   return (
-    <div className="absolute inset-0 bg-slate-800/80 backdrop-blur-sm flex flex-col items-center justify-center z-10 animate-fade-in">
-      {isSuccess ? (
-        <>
-          <svg className="w-24 h-24 text-green-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-            <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path>
-            <polyline points="22 4 12 14.01 9 11.01"></polyline>
-          </svg>
-          <h3 className="text-3xl font-bold mt-4 text-slate-100">Muito Bem!</h3>
-        </>
-      ) : (
-        <>
-          <svg className="w-24 h-24 text-yellow-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-            <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path>
-            <line x1="12" y1="9" x2="12" y2="13"></line>
-            <line x1="12" y1="17" x2="12.01" y2="17"></line>
-          </svg>
-          <h3 className="text-3xl font-bold mt-4 text-slate-100">Bom Esforço!</h3>
-        </>
-      )}
-    </div>
+    <>
+      <div className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center z-50 animate-fade-in">
+        {isSuccess && <Confetti />}
+        <Card className="text-center max-w-sm w-full relative z-10 animate-fade-in-up">
+          <Award className="w-16 h-16 text-yellow-500 mx-auto mb-4" />
+          <h2 className="text-3xl font-bold text-slate-800 mb-2">Teste Concluído!</h2>
+          <p className="text-slate-600 mb-6">Sua pontuação nesta etapa foi:</p>
+          <p className="text-5xl font-extrabold text-blue-600 mb-8">{score}%</p>
+          <Button onClick={onContinue} className="w-full text-lg">
+            {buttonText || 'Próxima Etapa'}
+          </Button>
+        </Card>
+      </div>
+    </>
   );
 };
 

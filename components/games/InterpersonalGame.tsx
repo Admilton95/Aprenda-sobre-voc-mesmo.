@@ -1,64 +1,62 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import Button from '../ui/Button';
-import GameCompletionOverlay from '../ui/GameCompletionOverlay';
+import { GameResult, Difficulty } from '../../types';
+import { AgeGroup } from '../../utils/age';
+import { useTTS } from '../../contexts/TTSContext';
+import TTSButton from '../ui/TTSButton';
 
 interface GameProps {
-  onComplete: (score: number) => void;
-  playSound: (isCorrect: boolean) => void;
+  onGameEnd: (result: GameResult) => void;
+  age: number;
+  ageGroup: AgeGroup;
+  difficulty: Difficulty;
 }
 
-const questions = [
-  { scenario: 'Seu amigo parece triste. O que você faz?', best: 'Pergunta se ele quer conversar sobre o que aconteceu.', options: ['Ignora, para não incomodar.', 'Conta uma piada para animá-lo.'] },
-  { scenario: 'Em um trabalho em grupo, um colega não está contribuindo. Como você age?', best: 'Chama-o para conversar em particular e oferece ajuda.', options: ['Reclama dele para o resto do grupo.', 'Faz o trabalho dele sem dizer nada.'] },
-  { scenario: 'Você discorda da opinião de alguém em uma discussão. Qual sua atitude?', best: 'Ouve o ponto de vista dele e explica o seu com calma.', options: ['Interrompe e diz que ele está errado.', 'Fica quieto para não gerar conflito.'] },
-];
+const getChallenge = (ageGroup: AgeGroup, difficulty: Difficulty) => {
+    const challenges = {
+        normal: {
+            child: { q: "Seu amigo caiu e se machucou. O que você faz?", o: ["Chama um adulto", "Ri dele", "Ignora"], best: "Chama um adulto" },
+            'pre-teen': { q: "Você vê um colega novo sozinho no recreio. O que você faz?", o: ["Convida para brincar", "Finge que não viu", "Conta para seus amigos"], best: "Convida para brincar" },
+            teen: { q: "Seu amigo está triste por uma nota baixa. O que você diz?", o: ["'Você não estudou?'", "'Acontece, vamos melhorar na próxima.'", "'Pelo menos não fui eu.'"], best: "'Acontece, vamos melhorar na próxima.'" },
+            'young-adult': { q: "Um colega de trabalho leva o crédito por sua ideia. Como você reage?", o: ["Confronta publicamente", "Fala com ele em particular", "Não faz nada"], best: "Fala com ele em particular" },
+            adult: { q: "Seu parceiro(a) teve um dia ruim. O que você faz para ajudar?", o: ["Oferece para ouvir", "Dá espaço", "Tenta resolver o problema dele(a)"], best: "Oferece para ouvir" },
+        },
+        expert: {
+            child: { q: "Seu amigo pegou seu brinquedo sem pedir. O que você faz?", o: ["Pega de volta à força", "Chora", "Pede o brinquedo de volta"], best: "Pede o brinquedo de volta" },
+            'pre-teen': { q: "Dois amigos seus estão discutindo. O que você faz?", o: ["Escolhe um lado", "Tenta ouvir os dois", "Sai de perto"], best: "Tenta ouvir os dois" },
+            teen: { q: "Você discorda da opinião popular em seu grupo de amigos. Você...", o: ["Fica quieto(a)", "Expressa sua opinião respeitosamente", "Tenta impor sua visão"], best: "Expressa sua opinião respeitosamente" },
+            'young-adult': { q: "Você precisa dar um feedback negativo a um colega. Como você aborda?", o: ["Foca nos erros", "Critica em público", "Elogia o esforço e sugere melhorias"], best: "Elogia o esforço e sugere melhorias" },
+            adult: { q: "Um projeto em equipe falha. O líder pergunta quem é o culpado. Você sabe que foi seu amigo. O que você faz?", o: ["Assume a culpa", "Aponta o amigo", "Sugere analisar o processo"], best: "Sugere analisar o processo" },
+        }
+    };
+    return challenges[difficulty][ageGroup];
+};
 
-const InterpersonalGame: React.FC<GameProps> = ({ onComplete, playSound }) => {
-  const [currentQuestionIndex, setCurrentQuestionIndex] = useState(0);
-  const [score, setScore] = useState(0);
-  const [isGameFinished, setIsGameFinished] = useState(false);
+const InterpersonalGame: React.FC<GameProps> = ({ onGameEnd, ageGroup, difficulty }) => {
+  const challenge = useMemo(() => getChallenge(ageGroup, difficulty), [ageGroup, difficulty]);
+  const [startTime] = useState(Date.now());
+  const { speak } = useTTS();
 
-  const shuffledQuestions = useMemo(() => [...questions].sort(() => 0.5 - Math.random()), []);
-
-  const finishGame = (finalScore: number) => {
-    setScore(finalScore);
-    setIsGameFinished(true);
-  };
+  useEffect(() => {
+    speak(challenge.q);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [challenge.q]);
 
   const handleAnswer = (option: string) => {
-    const isCorrect = option === shuffledQuestions[currentQuestionIndex].best;
-    playSound(isCorrect);
-    
-    const updatedScore = score + (isCorrect ? 1 : 0);
-
-    const nextIndex = currentQuestionIndex + 1;
-    if (nextIndex < shuffledQuestions.length) {
-      setScore(updatedScore);
-      setCurrentQuestionIndex(nextIndex);
-    } else {
-      finishGame(updatedScore);
-    }
+    const durationSeconds = Math.round((Date.now() - startTime) / 1000);
+    const isBest = option === challenge.best;
+    const score = isBest ? Math.max(100 - durationSeconds * 5, 40) : 20;
+    onGameEnd({ score, durationSeconds });
   };
 
-  const currentQuestion = shuffledQuestions[currentQuestionIndex];
-  const options = useMemo(() => 
-    [...currentQuestion.options, currentQuestion.best].sort(() => Math.random() - 0.5), 
-    [currentQuestion]
-  );
-
   return (
-    <div className="text-center relative">
-       {isGameFinished && <GameCompletionOverlay isSuccess={score > 1} onComplete={() => onComplete(score * 33)} />}
-      <h3 className="text-xl font-bold mb-4 text-slate-200">Situações Sociais</h3>
-      <p className="text-xl my-6 bg-slate-700/50 p-6 rounded-lg min-h-[8rem] flex items-center justify-center">
-        {currentQuestion.scenario}
+    <div className="text-center p-4 w-full max-w-lg">
+      <p className="text-lg font-semibold text-slate-700 mb-6 flex items-center justify-center gap-2">
+        {challenge.q}
+        <TTSButton text={challenge.q} />
       </p>
-      <div className="flex flex-col gap-4">
-        {options.map(opt => (
-          <Button key={opt} onClick={() => handleAnswer(opt)} variant="secondary" className="text-left whitespace-normal h-auto">
-            {opt}
-          </Button>
-        ))}
+      <div className="grid grid-cols-1 gap-4">
+        {challenge.o.map(opt => <Button key={opt} onClick={() => handleAnswer(opt)} variant="primary">{opt}</Button>)}
       </div>
     </div>
   );

@@ -1,5 +1,5 @@
 {
-  "name": "meu-potencial:-teste-das-8-inteligências",
+  "name": "motiv8",
   "private": true,
   "version": "0.0.0",
   "type": "module",
@@ -11,9 +11,10 @@
   "dependencies": {
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
-    "@google/genai": "^1.29.0",
     "lucide-react": "^0.553.0",
-    "recharts": "^3.4.1"
+    "@google/genai": "^1.29.0",
+    "recharts": "^3.4.1",
+    "firebase": "^12.5.0"
   },
   "devDependencies": {
     "@types/node": "^22.14.0",

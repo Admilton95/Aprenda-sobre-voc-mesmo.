@@ -1,109 +1,98 @@
-import React, { useState, useEffect, useCallback } from 'react';
-import GameCompletionOverlay from '../ui/GameCompletionOverlay';
+import React, { useState, useEffect } from 'react';
 
-interface GameProps {
-  onComplete: (score: number) => void;
-  playSound: (isCorrect: boolean) => void;
+interface ColorSequenceGameProps {
+  onGameEnd: (result: { score: number; durationSeconds: number }) => void;
+  sequenceLength: number;
 }
 
 const COLORS = ['bg-red-500', 'bg-blue-500', 'bg-green-500', 'bg-yellow-500'];
-const MAX_LEVEL = 7;
+const SOUND_FREQUENCIES = [261.63, 329.63, 392.00, 440.00]; // C4, E4, G4, A4
 
-const ColorSequenceGame: React.FC<GameProps> = ({ onComplete, playSound }) => {
+const ColorSequenceGame: React.FC<ColorSequenceGameProps> = ({ onGameEnd, sequenceLength }) => {
   const [sequence, setSequence] = useState<number[]>([]);
   const [playerSequence, setPlayerSequence] = useState<number[]>([]);
-  const [activeColor, setActiveColor] = useState<number | null>(null);
-  const [isPlayerTurn, setIsPlayerTurn] = useState(false);
-  const [level, setLevel] = useState(1);
-  const [statusMessage, setStatusMessage] = useState('Memorize a sequência...');
-  const [isGameFinished, setIsGameFinished] = useState(false);
-  const [showSpeedUp, setShowSpeedUp] = useState(false);
+  const [activeButton, setActiveButton] = useState<number | null>(null);
+  const [gameState, setGameState] = useState<'watching' | 'playing' | 'gameover'>('watching');
+  const [audioContext, setAudioContext] = useState<AudioContext | null>(null);
+  const [startTime, setStartTime] = useState(Date.now());
 
-  const flashSpeed = Math.max(200, 700 - level * 50);
-
-  const playSequence = useCallback(() => {
-    setIsPlayerTurn(false);
-    setStatusMessage('Memorize...');
-    sequence.forEach((colorIndex, i) => {
-      setTimeout(() => {
-        setActiveColor(colorIndex);
-        setTimeout(() => setActiveColor(null), flashSpeed - 100);
-      }, (i + 1) * flashSpeed);
-    });
-    setTimeout(() => {
-      setIsPlayerTurn(true);
-      setStatusMessage('Sua vez!');
-    }, (sequence.length + 1) * flashSpeed);
-  }, [sequence, flashSpeed]);
-  
   useEffect(() => {
-    if (level <= MAX_LEVEL && !isPlayerTurn) {
-      const newSequence = [...Array(level + 1)].map(() => Math.floor(Math.random() * COLORS.length));
-      setSequence(newSequence);
-      if (level === 4) { // Speed up at level 4
-          setShowSpeedUp(true);
-          setTimeout(() => setShowSpeedUp(false), 1500);
-      }
-    }
-  }, [level, isPlayerTurn]);
-  
+    setAudioContext(new (window.AudioContext || (window as any).webkitAudioContext)());
+    const newSequence = Array.from({ length: sequenceLength }, () => Math.floor(Math.random() * COLORS.length));
+    setSequence(newSequence);
+  }, [sequenceLength]);
+
   useEffect(() => {
     if (sequence.length > 0) {
       playSequence();
     }
-  }, [sequence, playSequence]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sequence]);
   
-  const finishGame = (finalLevel: number) => {
-      setLevel(finalLevel);
-      setIsGameFinished(true);
+  const playSound = (index: number, duration = 0.3) => {
+    if (!audioContext) return;
+    const oscillator = audioContext.createOscillator();
+    const gainNode = audioContext.createGain();
+    oscillator.connect(gainNode);
+    gainNode.connect(audioContext.destination);
+
+    oscillator.type = 'sine';
+    oscillator.frequency.setValueAtTime(SOUND_FREQUENCIES[index], audioContext.currentTime);
+    gainNode.gain.setValueAtTime(0.5, audioContext.currentTime);
+    gainNode.gain.exponentialRampToValueAtTime(0.00001, audioContext.currentTime + duration);
+    oscillator.start();
+    oscillator.stop(audioContext.currentTime + duration);
   };
 
-  const handleColorClick = (colorIndex: number) => {
-    if (!isPlayerTurn) return;
+  const playSequence = () => {
+    setGameState('watching');
+    let i = 0;
+    const interval = setInterval(() => {
+      setActiveButton(sequence[i]);
+      playSound(sequence[i]);
+      setTimeout(() => setActiveButton(null), 400);
+      i++;
+      if (i >= sequence.length) {
+        clearInterval(interval);
+        setGameState('playing');
+        setStartTime(Date.now());
+      }
+    }, 700);
+  };
 
-    const newPlayerSequence = [...playerSequence, colorIndex];
+  const handlePlayerInput = (index: number) => {
+    if (gameState !== 'playing') return;
+    
+    playSound(index);
+    const newPlayerSequence = [...playerSequence, index];
     setPlayerSequence(newPlayerSequence);
+    const durationSeconds = Math.round((Date.now() - startTime) / 1000);
 
-    if (sequence[newPlayerSequence.length - 1] !== colorIndex) {
-      playSound(false);
-      setStatusMessage('Incorreto! Fim de jogo.');
-      finishGame(level -1);
+    if (sequence[newPlayerSequence.length - 1] !== index) {
+      setGameState('gameover');
+      onGameEnd({ score: Math.round((playerSequence.length / sequence.length) * 50), durationSeconds });
       return;
     }
-    
-    playSound(true);
 
     if (newPlayerSequence.length === sequence.length) {
-      if (level === MAX_LEVEL) {
-          setStatusMessage('Parabéns, você completou!');
-          finishGame(level);
-          return;
-      }
-      
-      setIsPlayerTurn(false);
-      setPlayerSequence([]);
-      setStatusMessage('Correto! Próximo nível...');
-      setTimeout(() => {
-          setLevel(prev => prev + 1);
-      }, 1000);
+      const score = Math.max(100 - durationSeconds, 20);
+      onGameEnd({ score, durationSeconds });
     }
   };
 
   return (
-    <div className="text-center relative">
-       {isGameFinished && <GameCompletionOverlay isSuccess={level > 3} onComplete={() => onComplete(Math.round((level / MAX_LEVEL) * 100))} />}
-       {showSpeedUp && <div className="absolute inset-0 bg-transparent flex items-center justify-center z-20 text-2xl font-bold text-red-400 animate-ping">MAIS RÁPIDO!</div>}
-      <h3 className="text-xl font-bold mb-4 text-slate-200">Sequência de Cores</h3>
-      <p className="text-lg mb-6 text-slate-300">{statusMessage}</p>
-      <div className="grid grid-cols-2 gap-4 w-64 h-64 mx-auto">
+    <div className="w-full max-w-xs mx-auto">
+        <p className="text-center font-semibold mb-4 h-6">
+            {gameState === 'watching' && 'Observe a sequência...'}
+            {gameState === 'playing' && 'Sua vez!'}
+        </p>
+      <div className="grid grid-cols-2 gap-4">
         {COLORS.map((color, index) => (
           <button
-            key={color}
-            onClick={() => handleColorClick(index)}
-            disabled={!isPlayerTurn}
-            className={`w-full h-full rounded-lg transition-all duration-200 ${color} ${
-              activeColor === index ? 'opacity-100 scale-105 ring-4 ring-white' : 'opacity-70'
-            } ${isPlayerTurn ? 'hover:opacity-100 cursor-pointer' : 'cursor-default'}`}
+            key={index}
+            onClick={() => handlePlayerInput(index)}
+            disabled={gameState !== 'playing'}
+            className={`w-24 h-24 rounded-lg transition-all duration-200 ${color} ${activeButton === index ? 'opacity-100 ring-4 ring-white' : 'opacity-70'} disabled:opacity-50`}
           />
         ))}
       </div>

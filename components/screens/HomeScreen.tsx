@@ -1,40 +1,46 @@
 import React from 'react';
-import Button from '../ui/Button';
+import { UserData } from '../../types';
 import Card from '../ui/Card';
+import Button from '../ui/Button';
+import TrainingStatsHeader from '../ui/TrainingStatsHeader';
+import { DAILY_GOAL } from '../../hooks/useTrainingStats';
+import CyborgBrainLogo from '../ui/CyborgBrainLogo';
 import { BrainCircuit } from 'lucide-react';
 
 interface HomeScreenProps {
-  onStart: () => void;
-  onStartTrain: () => void;
+  userData: UserData | null;
+  onStartTest: () => void;
+  isGuest: boolean;
 }
 
-const HomeScreen: React.FC<HomeScreenProps> = ({ onStart, onStartTrain }) => {
+const HomeScreen: React.FC<HomeScreenProps> = ({ userData, onStartTest, isGuest }) => {
+
+  const hasTakenTest = userData && userData.testHistory.length > 0;
+  
   return (
-    <Card className="text-center animate-fade-in-down">
-      <div className="flex justify-center mb-6">
-        <BrainCircuit className="w-24 h-24 text-blue-400" />
-      </div>
-      <h1 className="text-4xl sm:text-5xl font-extrabold text-transparent bg-clip-text bg-gradient-to-r from-blue-400 to-cyan-300 mb-4">
-        Meu Potencial
-      </h1>
-      <h2 className="text-2xl text-slate-200 mb-6">Teste das 8 Inteligências</h2>
-      <p className="text-slate-300 max-w-2xl mx-auto mb-8">
-        Descubra seus talentos e pontos fortes com este teste interativo baseado na teoria das Inteligências Múltiplas de Howard Gardner. Prepare-se para uma jornada de autoconhecimento através de jogos e desafios!
-      </p>
-      <div className="flex flex-col sm:flex-row items-center justify-center gap-4">
-        <Button onClick={onStart} className="text-xl">
-          Começar meu teste
-        </Button>
-        <Button onClick={onStart} variant="secondary" className="text-lg">
-          Repetir Teste
-        </Button>
-      </div>
-       <div className="mt-6">
-          <Button onClick={onStartTrain} variant="ghost" className="text-md">
-            Modo Treino
-          </Button>
-        </div>
-    </Card>
+    <div>
+      {userData && !isGuest && <TrainingStatsHeader stats={userData.stats} dailyGoal={DAILY_GOAL} />}
+      <Card className="text-center">
+          <CyborgBrainLogo className="animate-float" />
+          <h1 className="text-4xl font-bold text-slate-800 mb-2 animate-reveal" style={{ animationDelay: '100ms' }}>
+            Bem-vindo{userData ? `, ${userData.profile.name}` : ''}!
+          </h1>
+          <p className="text-slate-600 mb-10 animate-reveal" style={{ animationDelay: '200ms' }}>
+            {hasTakenTest ? "Continue seu desenvolvimento ou refaça o teste." : "Pronto para descobrir seu potencial?"}
+          </p>
+          <div className="flex flex-col items-center gap-6 animate-reveal" style={{ animationDelay: '300ms' }}>
+              <Button onClick={onStartTest} size="lg" className="w-full max-w-sm flex items-center justify-center gap-2 animate-pulse-slow">
+                  <BrainCircuit className="w-5 h-5"/>
+                  {hasTakenTest ? "Refazer Teste Completo" : "Iniciar Teste Completo"}
+              </Button>
+          </div>
+          {isGuest && (
+              <p className="text-sm text-slate-500 mt-8">
+                  Você está no modo convidado. Para salvar seu progresso e acessar o modo treino e perfil, por favor, crie uma conta.
+              </p>
+          )}
+      </Card>
+    </div>
   );
 };
 

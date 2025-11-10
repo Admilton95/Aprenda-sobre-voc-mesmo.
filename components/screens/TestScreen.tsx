@@ -1,113 +1,109 @@
-import React, { useState, useCallback, useEffect } from 'react';
-import { IntelligenceType } from '../../types';
-import Card from '../ui/Card';
-import ProgressBar from '../ui/ProgressBar';
-import { INTELLIGENCE_DATA } from '../../constants';
+
+
+import React, { useState, useMemo } from 'react';
+import { IntelligenceType, GameResult, TestResult } from '../../types';
+import { getAgeGroup, AgeGroup } from '../../utils/age';
+import { INITIAL_SCORES, INTELLIGENCE_DATA } from '../../constants';
+
 import LogicalGame from '../games/LogicalGame';
 import LinguisticGame from '../games/LinguisticGame';
 import SpatialGame from '../games/SpatialGame';
-import ColorSequenceGame from '../games/ColorSequenceGame';
 import KinestheticGame from '../games/KinestheticGame';
 import MusicalGame from '../games/MusicalGame';
 import InterpersonalGame from '../games/InterpersonalGame';
 import IntrapersonalGame from '../games/IntrapersonalGame';
 import NaturalistGame from '../games/NaturalistGame';
+import ProgressBar from '../ui/ProgressBar';
+import Card from '../ui/Card';
 
 interface TestScreenProps {
-  intelligence: IntelligenceType;
-  onComplete: (intelligence: IntelligenceType, score: number) => void;
-  progress: number;
+  age: number;
+  ageGroup: AgeGroup;
+  onComplete: (results: TestResult[], summary: string) => void;
+  addGameRecord: (intelligence: IntelligenceType, score: number, durationSeconds: number) => void;
 }
 
-const TestScreen: React.FC<TestScreenProps> = ({ intelligence, onComplete, progress }) => {
-  const { icon: Icon, color, description } = INTELLIGENCE_DATA[intelligence];
-  const [spatialGameType, setSpatialGameType] = useState<'grid' | 'color'>('grid');
+const TEST_SEQUENCE: IntelligenceType[] = Object.values(IntelligenceType);
 
-  useEffect(() => {
-    // When the intelligence is Spatial, randomly pick one of the two games.
-    // This runs only when the `intelligence` prop changes to Spatial.
-    if (intelligence === IntelligenceType.Spatial) {
-      setSpatialGameType(Math.random() < 0.5 ? 'grid' : 'color');
-    }
-  }, [intelligence]);
+const TestScreen: React.FC<TestScreenProps> = ({ age, ageGroup, onComplete, addGameRecord }) => {
+  const [currentTestIndex, setCurrentTestIndex] = useState(0);
+  const [scores, setScores] = useState(INITIAL_SCORES);
 
-  const [audioContext] = useState<AudioContext | null>(() => {
-    try {
-      return new (window.AudioContext || (window as any).webkitAudioContext)();
-    } catch (e) {
-      console.error("Web Audio API is not supported.");
-      return null;
-    }
-  });
-
-  const playFeedbackSound = useCallback((isCorrect: boolean) => {
-    if (!audioContext) return;
-    if (audioContext.state === 'suspended') {
-      audioContext.resume();
-    }
-    const oscillator = audioContext.createOscillator();
-    const gainNode = audioContext.createGain();
-
-    oscillator.connect(gainNode);
-    gainNode.connect(audioContext.destination);
+  const handleGameEnd = (result: GameResult) => {
+    const currentIntelligence = TEST_SEQUENCE[currentTestIndex];
+    const validatedScore = Math.max(0, Math.min(100, result.score));
     
-    gainNode.gain.setValueAtTime(0.2, audioContext.currentTime);
+    addGameRecord(currentIntelligence, validatedScore, result.durationSeconds);
     
-    oscillator.frequency.setValueAtTime(isCorrect ? 523.25 : 261.63, audioContext.currentTime); // C5 for correct, C4 for incorrect
-    oscillator.type = isCorrect ? 'sine' : 'square';
-    
-    oscillator.start(audioContext.currentTime);
-    gainNode.gain.exponentialRampToValueAtTime(0.0001, audioContext.currentTime + 0.3);
-    oscillator.stop(audioContext.currentTime + 0.3);
-  }, [audioContext]);
+    const newScores = { ...scores, [currentIntelligence]: validatedScore };
+    setScores(newScores);
 
-  const renderGame = () => {
-    const props = { 
-      onComplete: (score: number) => onComplete(intelligence, score),
-      playSound: playFeedbackSound
-    };
-    switch (intelligence) {
-      case IntelligenceType.Logical:
-        return <LogicalGame {...props} />;
-      case IntelligenceType.Linguistic:
-        return <LinguisticGame {...props} />;
-      case IntelligenceType.Spatial:
-        // Render the randomly selected spatial game
-        return spatialGameType === 'grid' 
-          ? <SpatialGame {...props} /> 
-          : <ColorSequenceGame {...props} />;
-      case IntelligenceType.Kinesthetic:
-        return <KinestheticGame {...props} />;
-      case IntelligenceType.Musical:
-        return <MusicalGame onComplete={props.onComplete} />; // Musical game has its own sounds
-      case IntelligenceType.Interpersonal:
-        return <InterpersonalGame {...props} />;
-      case IntelligenceType.Intrapersonal:
-        return <IntrapersonalGame {...props} />;
-      case IntelligenceType.Naturalist:
-        return <NaturalistGame {...props} />;
-      default:
-        return <div>Jogo não encontrado.</div>;
+    if (currentTestIndex < TEST_SEQUENCE.length - 1) {
+      setCurrentTestIndex(currentTestIndex + 1);
+    } else {
+      // FIX: Cast the result of Object.entries to the correct tuple type to ensure type safety.
+      // The `score` was being inferred as `unknown`, causing type errors in `.map` and `.sort`.
+      const finalResults: TestResult[] = (Object.entries(newScores) as [IntelligenceType, number][])
+        .map(([intelligence, score]) => ({
+          intelligence,
+          score,
+        }))
+        .sort((a, b) => b.score - a.score);
+
+      const summary = finalResults[0].intelligence;
+      onComplete(finalResults, summary);
     }
   };
 
+  const renderCurrentGame = () => {
+    const intelligence = TEST_SEQUENCE[currentTestIndex];
+    const gameProps = {
+      onGameEnd: handleGameEnd,
+      age,
+      ageGroup,
+      difficulty: 'normal',
+    };
+
+    switch (intelligence) {
+      case IntelligenceType.Logical:
+        return <LogicalGame {...gameProps} />;
+      case IntelligenceType.Linguistic:
+        return <LinguisticGame {...gameProps} />;
+      case IntelligenceType.Spatial:
+        return <SpatialGame {...gameProps} />;
+      case IntelligenceType.Kinesthetic:
+        return <KinestheticGame {...gameProps} />;
+      case IntelligenceType.Musical:
+        return <MusicalGame {...gameProps} />;
+      case IntelligenceType.Interpersonal:
+        return <InterpersonalGame {...gameProps} />;
+      case IntelligenceType.Intrapersonal:
+        return <IntrapersonalGame {...gameProps} />;
+      case IntelligenceType.Naturalist:
+        return <NaturalistGame {...gameProps} />;
+      default:
+        return <div>Jogo não encontrado</div>;
+    }
+  };
+  
+  const currentIntelligence = TEST_SEQUENCE[currentTestIndex];
+  const { icon: Icon, color, description } = INTELLIGENCE_DATA[currentIntelligence];
+  const progress = ((currentTestIndex + 1) / TEST_SEQUENCE.length) * 100;
+
   return (
-    <div className="w-full animate-fade-in">
-        <div className="mb-6">
+    <div>
+        <div className="mb-8 text-center">
+            <p className="text-slate-600 mb-2">Teste {currentTestIndex + 1} de {TEST_SEQUENCE.length}</p>
             <ProgressBar progress={progress} />
         </div>
-        <Card key={intelligence} className="animate-fade-in">
-            <div className="flex flex-col md:flex-row items-center justify-between mb-6 pb-4 border-b border-slate-700">
-                <div className="flex items-center gap-4">
-                    <Icon className={`w-12 h-12 ${color}`} />
-                    <div>
-                        <h2 className={`text-3xl font-bold ${color}`}>{intelligence}</h2>
-                        <p className="text-slate-400 text-sm hidden md:block">{description}</p>
-                    </div>
+        <Card>
+            <div className="flex flex-col items-center">
+                <div className="text-center mb-6">
+                    <Icon className={`w-16 h-16 ${color} mx-auto mb-3`} />
+                    <h2 className={`text-3xl font-bold ${color}`}>{currentIntelligence}</h2>
+                    <p className="text-slate-600 mt-2 max-w-md mx-auto">{description}</p>
                 </div>
-            </div>
-            <div className="mt-4">
-                {renderGame()}
+                {renderCurrentGame()}
             </div>
         </Card>
     </div>

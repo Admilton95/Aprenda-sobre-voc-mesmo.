@@ -1,92 +1,70 @@
-import React, { useState, useMemo, useEffect } from 'react';
-import Button from '../ui/Button';
-import GameCompletionOverlay from '../ui/GameCompletionOverlay';
+import React, { useState, useMemo } from 'react';
+import { GameResult, Difficulty } from '../../types';
+import { AgeGroup } from '../../utils/age';
+import { Square, Circle, Triangle, Star } from 'lucide-react';
 
 interface GameProps {
-  onComplete: (score: number) => void;
-  playSound: (isCorrect: boolean) => void;
+  onGameEnd: (result: GameResult) => void;
+  age: number;
+  ageGroup: AgeGroup;
+  difficulty: Difficulty;
 }
 
-const patternLevels = [
-    { grid: [['X', 'O'], ['O', '?']], answer: 'X' },
-    { grid: [['+', '?'], ['+', '-']], answer: '-' },
-    { 
-        grid: [['X', 'O', 'X'], ['O', 'X', 'O'], ['X', '?', 'X']],
-        answer: 'O',
-        options: ['X', '-', '+']
-    },
-    {
-        grid: [['|', '-', '|'], ['-', '?', '-'], ['|', '-', '|']],
-        answer: '|',
-        options: ['-', '+', 'O']
-    },
-    {
-        grid: [['/', '\\', '/'], ['\\', '/', '\\'], ['?', '\\', '/']],
-        answer: '/',
-        options: ['\\', '|', '-']
+const ICONS = [Square, Circle, Triangle, Star];
+const SIZES = ['w-8 h-8', 'w-12 h-12', 'w-16 h-16'];
+
+const generateChallenge = (ageGroup: AgeGroup, difficulty: Difficulty) => {
+    const getNumItems = () => {
+        const base = { child: 4, 'pre-teen': 6, teen: 9, 'young-adult': 9, adult: 9 };
+        const expertBonus = { child: 2, 'pre-teen': 3, teen: 7, 'young-adult': 7, adult: 7 };
+        return base[ageGroup] + (difficulty === 'expert' ? expertBonus[ageGroup] : 0);
     }
-];
+    const numItems = getNumItems();
+    const items = [];
+    const baseIconIndex = Math.floor(Math.random() * ICONS.length);
+    const baseColor = 'text-blue-500';
+    const oddColor = 'text-red-500';
 
-const SpatialGame: React.FC<GameProps> = ({ onComplete, playSound }) => {
-  const [level, setLevel] = useState(0);
-  const [score, setScore] = useState(0);
-  const [isGameFinished, setIsGameFinished] = useState(false);
-  const [showDifficultyUp, setShowDifficultyUp] = useState(false);
-
-  const finishGame = (finalScore: number) => {
-    setScore(finalScore);
-    setIsGameFinished(true);
-  };
-  
-  const handleAnswer = (option: string) => {
-    const isCorrect = option === patternLevels[level].answer;
-    playSound(isCorrect);
+    const oddOneOutIndex = Math.floor(Math.random() * numItems);
     
-    let updatedScore = score;
-    if (isCorrect) {
-      updatedScore++;
+    for (let i = 0; i < numItems; i++) {
+        items.push({
+            Icon: ICONS[baseIconIndex],
+            color: i === oddOneOutIndex ? oddColor : baseColor,
+            size: SIZES[Math.floor(Math.random() * SIZES.length)],
+            id: i,
+        });
     }
 
-    const nextLevel = level + 1;
-    if (nextLevel < patternLevels.length) {
-      setScore(updatedScore);
-      setLevel(nextLevel);
-      if (nextLevel === 2) { // When moving to 3x3 grids
-        setShowDifficultyUp(true);
-        setTimeout(() => setShowDifficultyUp(false), 1500);
-      }
-    } else {
-      finishGame(updatedScore);
-    }
+    return { items, oddOneOutIndex };
+};
+
+
+const SpatialGame: React.FC<GameProps> = ({ onGameEnd, ageGroup, difficulty }) => {
+  const challenge = useMemo(() => generateChallenge(ageGroup, difficulty), [ageGroup, difficulty]);
+  const [startTime] = useState(Date.now());
+
+  const handleAnswer = (index: number) => {
+    const durationSeconds = Math.round((Date.now() - startTime) / 1000);
+    const isCorrect = index === challenge.oddOneOutIndex;
+    const score = isCorrect ? Math.max(100 - durationSeconds * 4, 20) : 10;
+    onGameEnd({ score, durationSeconds });
   };
   
-  const currentQuestion = patternLevels[level];
-  const options = useMemo(() => {
-    const baseOptions = currentQuestion.options || ['X', 'O', '+', '-'].filter(op => op !== currentQuestion.answer).slice(0,3);
-    return [...baseOptions, currentQuestion.answer].sort(() => Math.random() - 0.5)
-  }, [currentQuestion]);
-  
-  const gridSize = currentQuestion.grid.length === 2 ? 'grid-cols-2 w-32 h-32' : 'grid-cols-3 w-48 h-48';
+  const gridCols = challenge.items.length > 9 ? 'grid-cols-4' : challenge.items.length > 4 ? 'grid-cols-3' : 'grid-cols-2';
 
   return (
-    <div className="text-center relative">
-      {isGameFinished && <GameCompletionOverlay isSuccess={score > 3} onComplete={() => onComplete(score * 20)} />}
-       {showDifficultyUp && <div className="absolute inset-0 bg-transparent flex items-center justify-center z-20 text-2xl font-bold text-yellow-300 animate-pulse">Dificuldade Aumentada!</div>}
-      <h3 className="text-xl font-bold mb-4 text-slate-200">Complete o Padrão</h3>
-      <div className="flex justify-center my-6">
-        <div className={`grid ${gridSize} gap-2 bg-slate-700/50 p-2 rounded-lg`}>
-          {currentQuestion.grid.flat().map((cell, index) => (
-            <div key={index} className="w-full h-full bg-slate-800 rounded flex items-center justify-center text-3xl font-bold">
-              {cell === '?' ? <span className="text-purple-400">?</span> : cell}
-            </div>
-          ))}
-        </div>
-      </div>
-      <div className="grid grid-cols-2 gap-4">
-        {options.map(opt => (
-          <Button key={opt} onClick={() => handleAnswer(opt)} variant="secondary" className="text-3xl">
-            {opt}
-          </Button>
+    <div className="text-center p-4 w-full max-w-md">
+      <p className="text-lg font-semibold text-slate-700 mb-6">Encontre a figura diferente</p>
+      <div className={`grid ${gridCols} gap-4 bg-slate-100 p-4 rounded-lg`}>
+        {challenge.items.map(({ Icon, color, size, id }) => (
+          <button
+            key={id}
+            onClick={() => handleAnswer(id)}
+            className="flex justify-center items-center p-2 h-24 rounded-md hover:bg-slate-200 transition-colors"
+          >
+            <Icon className={`${size} ${color}`} />
+          </button>
         ))}
       </div>
     </div>

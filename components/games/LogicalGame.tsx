@@ -1,66 +1,63 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import Button from '../ui/Button';
-import GameCompletionOverlay from '../ui/GameCompletionOverlay';
+import { GameResult, Difficulty } from '../../types';
+import { AgeGroup } from '../../utils/age';
+import { useTTS } from '../../contexts/TTSContext';
+import TTSButton from '../ui/TTSButton';
 
 interface GameProps {
-  onComplete: (score: number) => void;
-  playSound: (isCorrect: boolean) => void;
+  onGameEnd: (result: GameResult) => void;
+  age: number;
+  ageGroup: AgeGroup;
+  difficulty: Difficulty;
 }
 
-const sequences = [
-  { sequence: [2, 4, 6, 8], answer: 10, options: [9, 12, 7] },
-  { sequence: [1, 3, 6, 10], answer: 15, options: [14, 12, 16] },
-  { sequence: [5, 10, 15, 20], answer: 25, options: [22, 30, 24] },
-  { sequence: [9, 7, 5, 3], answer: 1, options: [0, 2, -1] },
-  { sequence: [1, 4, 9, 16], answer: 25, options: [20, 36, 24] },
-];
+const getChallenge = (ageGroup: AgeGroup, difficulty: Difficulty) => {
+    const challenges = {
+        normal: {
+            child: { question: "Qual número vem depois? 2, 4, __", options: [5, 6, 8], answer: 6 },
+            'pre-teen': { question: "Se A=1, B=2, C=3... Qual a soma de D+E?", options: [7, 8, 9], answer: 9 },
+            teen: { question: "Qual é o próximo número na sequência: 1, 4, 9, 16, __?", options: [20, 25, 30], answer: 25 },
+            'young-adult': { question: "Se um tijolo pesa 1kg mais meio tijolo, quanto pesa um tijolo e meio?", options: [2, 2.5, 3], answer: 3 },
+            adult: { question: "Um pai tem 30 anos a mais que o filho. A soma das idades é 40. Qual a idade do pai?", options: [30, 35, 40], answer: 35 },
+        },
+        expert: {
+            child: { question: "Qual número completa a sequência: 10, 8, 6, __?", options: [2, 4, 5], answer: 4 },
+            'pre-teen': { question: "Se ontem foi anteontem de sexta-feira, que dia é amanhã?", options: ["Sábado", "Domingo", "Segunda"], answer: "Domingo" },
+            teen: { question: "Qual é o próximo número na sequência de Fibonacci: 1, 1, 2, 3, 5, __?", options: [6, 7, 8], answer: 8 },
+            'young-adult': { question: "Numa corrida, você ultrapassa o segundo colocado. Em que posição você fica?", options: ["1º", "2º", "3º"], answer: "2º" },
+            adult: { question: "5 gatos pegam 5 ratos em 5 minutos. Quantos gatos são necessários para pegar 100 ratos em 100 minutos?", options: [5, 50, 100], answer: 5 },
+        }
+    };
+    return challenges[difficulty][ageGroup];
+};
 
-const LogicalGame: React.FC<GameProps> = ({ onComplete, playSound }) => {
-  const [currentQuestionIndex, setCurrentQuestionIndex] = useState(0);
-  const [score, setScore] = useState(0);
-  const [isGameFinished, setIsGameFinished] = useState(false);
-  
-  const shuffledQuestions = useMemo(() => [...sequences].sort(() => 0.5 - Math.random()), []);
+const LogicalGame: React.FC<GameProps> = ({ onGameEnd, ageGroup, difficulty }) => {
+  const challenge = useMemo(() => getChallenge(ageGroup, difficulty), [ageGroup, difficulty]);
+  const [startTime] = useState(Date.now());
+  const { speak } = useTTS();
 
-  const finishGame = (finalScore: number) => {
-    setScore(finalScore);
-    setIsGameFinished(true);
-  }
+  useEffect(() => {
+    speak(challenge.question);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [challenge.question]);
 
-  const handleAnswer = (option: number) => {
-    const isCorrect = option === shuffledQuestions[currentQuestionIndex].answer;
-    playSound(isCorrect);
-    
-    const updatedScore = score + (isCorrect ? 1 : 0);
-
-    const nextIndex = currentQuestionIndex + 1;
-    if (nextIndex < shuffledQuestions.length) {
-      setScore(updatedScore);
-      setCurrentQuestionIndex(nextIndex);
-    } else {
-      finishGame(updatedScore);
-    }
+  const handleAnswer = (option: number | string) => {
+    const durationSeconds = Math.round((Date.now() - startTime) / 1000);
+    const isCorrect = option === challenge.answer;
+    const score = isCorrect ? Math.max(100 - durationSeconds * 5, 20) : 10;
+    onGameEnd({ score, durationSeconds });
   };
-  
-  const currentQuestion = shuffledQuestions[currentQuestionIndex];
-  const options = useMemo(() => 
-    [...currentQuestion.options, currentQuestion.answer].sort(() => Math.random() - 0.5), 
-    [currentQuestion]
-  );
 
   return (
-    <div className="text-center relative">
-      {isGameFinished && <GameCompletionOverlay isSuccess={score > 3} onComplete={() => onComplete(score * 20)} />}
-      <h3 className="text-xl font-bold mb-6 text-slate-200">Qual é o próximo número?</h3>
-      <div className="flex justify-center items-center space-x-4 text-3xl font-bold my-8 bg-slate-700/50 p-6 rounded-lg min-h-[8rem]">
-        {currentQuestion.sequence.map((num, index) => (
-          <span key={index}>{num}</span>
-        ))}
-        <span>?</span>
-      </div>
-      <div className="grid grid-cols-2 gap-4">
-        {options.map(opt => (
-          <Button key={opt} onClick={() => handleAnswer(opt)} variant="secondary" className="text-2xl">
+    <div className="text-center p-4">
+      <p className="text-lg font-semibold text-slate-700 mb-6 flex items-center justify-center gap-2">
+        {challenge.question}
+        <TTSButton text={challenge.question} />
+      </p>
+      <div className="grid grid-cols-3 gap-4">
+        {challenge.options.map(opt => (
+          <Button key={opt} onClick={() => handleAnswer(opt)}>
             {opt}
           </Button>
         ))}

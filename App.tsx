@@ -1,159 +1,281 @@
-import React, { useState, useCallback, useMemo } from 'react';
-import { IntelligenceType, UserProfile, Scores, TestResult } from './types';
+import React, { useState, useEffect, useCallback } from 'react';
+import { auth, db } from './firebase';
+import { onAuthStateChanged, signOut, User } from 'firebase/auth';
+import { doc, getDoc, setDoc, updateDoc, arrayUnion } from 'firebase/firestore';
+
+import { 
+    IntelligenceType, 
+    TestResult, 
+    UserProfile, 
+    UserData, 
+    GameHistoryRecord,
+    ComprehensiveTestResult,
+    Difficulty,
+} from './types';
+import { getAgeGroup } from './utils/age';
+import { calculateQI, calculateMemoryHealth } from './utils/calculations';
+import { useTrainingStats } from './hooks/useTrainingStats';
+
+import AuthScreen from './components/screens/AuthScreen';
 import HomeScreen from './components/screens/HomeScreen';
-import ProfileScreen from './components/screens/ProfileScreen';
 import TestScreen from './components/screens/TestScreen';
 import SelfAssessmentScreen from './components/screens/SelfAssessmentScreen';
 import ReportScreen from './components/screens/ReportScreen';
 import RecommendationsScreen from './components/screens/RecommendationsScreen';
 import TrainScreen from './components/screens/TrainScreen';
 import TrainingSessionScreen from './components/screens/TrainingSessionScreen';
-import { INITIAL_SCORES } from './constants';
+import RandomTrainingScreen from './components/screens/RandomTrainingScreen';
+import TrainingReportScreen from './components/screens/TrainingReportScreen';
+import ProfileScreen from './components/screens/ProfileScreen';
+import Loader from './components/ui/Loader';
+import { TTSProvider } from './contexts/TTSContext';
+import { MusicProvider } from './contexts/MusicContext';
+import TabBar from './components/ui/TabBar';
+import MusicToggleButton from './components/ui/MusicToggleButton';
 
-type Screen = 'HOME' | 'PROFILE' | 'TEST' | 'ASSESSMENT' | 'REPORT' | 'RECOMMENDATIONS' | 'TRAIN' | 'TRAINING_SESSION';
+type AppScreen = 
+  | 'auth'
+  | 'app';
 
-const shuffleArray = <T,>(array: T[]): T[] => {
-  return [...array].sort(() => Math.random() - 0.5);
-};
+type TabScreen =
+  | 'home'
+  | 'train'
+  | 'profile';
 
-const getIQSummary = (rawTotal: number): string => {
-    if (rawTotal > 800) return "Excepcionalmente Alto";
-    if (rawTotal > 650) return "Acima da Média";
-    if (rawTotal > 500) return "Equilibrado";
-    return "Potencial em Desenvolvimento";
-}
+type FlowScreen = 
+  | 'test' 
+  | 'self-assessment' 
+  | 'report' 
+  | 'recommendations' 
+  | 'training-session' 
+  | 'random-training' 
+  | 'training-report';
 
-const App: React.FC = () => {
-  const [screen, setScreen] = useState<Screen>('HOME');
-  const [userProfile, setUserProfile] = useState<UserProfile | null>(null);
-  const [scores, setScores] = useState<Scores>(INITIAL_SCORES);
-  const [testOrder, setTestOrder] = useState<IntelligenceType[]>([]);
-  const [currentTestIndex, setCurrentTestIndex] = useState(0);
-  const [assessmentAnswers, setAssessmentAnswers] = useState<Record<string, string>>({});
-  const [finalReport, setFinalReport] = useState<TestResult[] | null>(null);
-  const [iqSummary, setIqSummary] = useState<string>('');
+function App() {
+  const [appScreen, setAppScreen] = useState<AppScreen>('auth');
+  const [activeTab, setActiveTab] = useState<TabScreen>('home');
+  const [flowScreen, setFlowScreen] = useState<FlowScreen | null>(null);
+
+  const [user, setUser] = useState<User | null>(null);
+  const [userData, setUserData] = useState<UserData | null>(null);
+  const [isLoading, setIsLoading] = useState(true);
+  const [isGuest, setIsGuest] = useState(false);
+  
+  const [testResults, setTestResults] = useState<TestResult[]>([]);
+  const [iqSummary, setIqSummary] = useState('');
   const [intelligencesToDevelop, setIntelligencesToDevelop] = useState<IntelligenceType[]>([]);
+
   const [trainingIntelligence, setTrainingIntelligence] = useState<IntelligenceType | null>(null);
+  const [lastTrainingGame, setLastTrainingGame] = useState<GameHistoryRecord | null>(null);
+  const [difficulty, setDifficulty] = useState<Difficulty>('normal');
+  
+  const { stats, completeTrainingGame } = useTrainingStats(userData?.stats);
 
-  const startTest = useCallback(() => {
-    setTestOrder(shuffleArray(Object.values(IntelligenceType)));
-    setCurrentTestIndex(0);
-    setScores(INITIAL_SCORES);
-    setScreen('PROFILE');
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, async (currentUser) => {
+      setIsLoading(true);
+      if (currentUser) {
+        setUser(currentUser);
+        const userDocRef = doc(db, 'users', currentUser.uid);
+        const userDoc = await getDoc(userDocRef);
+        if (userDoc.exists()) {
+          setUserData(userDoc.data() as UserData);
+          setAppScreen('app');
+        } else {
+          setAppScreen('auth');
+        }
+      } else {
+        setUser(null);
+        setUserData(null);
+        setIsGuest(false);
+        setAppScreen('auth');
+        setActiveTab('home');
+        setFlowScreen(null);
+      }
+      setIsLoading(false);
+    });
+    return () => unsubscribe();
   }, []);
 
-  const handleStartTrain = useCallback(() => {
-    setScreen('TRAIN');
+  useEffect(() => {
+    if (userData) {
+      setUserData(prev => prev ? {...prev, stats} : null);
+    }
+  }, [stats]);
+  
+  useEffect(() => {
+    if (!isGuest && user && userData && JSON.stringify(userData.stats) !== JSON.stringify(stats)) {
+        const userDocRef = doc(db, 'users', user.uid);
+        updateDoc(userDocRef, { stats });
+    }
+  }, [stats, user, userData, isGuest]);
+
+  const addGameRecord = useCallback(async (intelligence: IntelligenceType, score: number, durationSeconds: number) => {
+    completeTrainingGame(); 
+    if (isGuest || !user) return;
+    
+    const record: GameHistoryRecord = {
+      date: new Date().toISOString(),
+      intelligence,
+      score,
+      durationSeconds,
+    };
+    
+    const userDocRef = doc(db, 'users', user.uid);
+    await updateDoc(userDocRef, {
+      gameHistory: arrayUnion(record),
+    });
+
+  }, [isGuest, user, completeTrainingGame]);
+  
+  const handleLoginSuccess = useCallback((data: UserData) => {
+    setUserData(data);
+    setIsGuest(false);
+    setAppScreen('app');
+    setIsLoading(false);
   }, []);
 
-  const handleSelectTraining = useCallback((intelligence: IntelligenceType) => {
-    setTrainingIntelligence(intelligence);
-    setScreen('TRAINING_SESSION');
+  const handleGuestContinue = useCallback(() => {
+    const guestProfile: UserProfile = { name: 'Convidado', age: 25, email: '' };
+    setUserData({
+      profile: guestProfile,
+      stats: { xp: 0, streak: 0, gamesToday: 0, lastPlayed: null },
+      gameHistory: [],
+      testHistory: [],
+    });
+    setIsGuest(true);
+    setAppScreen('app');
+  }, []);
+
+  const handleLogout = useCallback(async () => {
+    await signOut(auth);
   }, []);
   
-  const handleExitTraining = useCallback(() => {
-    setTrainingIntelligence(null);
-    setScreen('TRAIN');
+  const resetTestFlow = useCallback(() => {
+    setTestResults([]);
+    setIqSummary('');
+    setIntelligencesToDevelop([]);
+    setFlowScreen(null);
+    setActiveTab('home');
   }, []);
-
-  const handleProfileSubmit = useCallback((profile: UserProfile) => {
-    setUserProfile(profile);
-    setScreen('TEST');
+  
+  const handleTestComplete = useCallback((results: TestResult[], summary: string) => {
+    setTestResults(results);
+    setIqSummary(summary);
+    setFlowScreen('self-assessment');
   }, []);
-
-  const handleGameComplete = useCallback((intelligence: IntelligenceType, score: number) => {
-    setScores(prev => ({ ...prev, [intelligence]: prev[intelligence] + score }));
-    if (currentTestIndex < testOrder.length - 1) {
-      setCurrentTestIndex(prev => prev + 1);
-    } else {
-      setScreen('ASSESSMENT');
-    }
-  }, [currentTestIndex, testOrder.length]);
-
-  const handleAssessmentComplete = useCallback((answers: Record<string, string>) => {
-    setAssessmentAnswers(answers);
+  
+  const handleSelfAssessmentComplete = useCallback(async () => {
+    if (!userData) return;
     
-    let updatedScores: Scores = { ...scores };
-
-    if (answers.q1 === 'logic') updatedScores[IntelligenceType.Logical] *= 1.1;
-    if (answers.q1 === 'people') updatedScores[IntelligenceType.Interpersonal] *= 1.1;
-    if (answers.q2 === 'draw') updatedScores[IntelligenceType.Spatial] *= 1.1;
-    if (answers.q2 === 'sing') updatedScores[IntelligenceType.Musical] *= 1.1;
-    if (answers.q2 === 'code') updatedScores[IntelligenceType.Logical] *= 1.1;
-    if (answers.q2 === 'sports') updatedScores[IntelligenceType.Kinesthetic] *= 1.1;
-    if (answers.q3 === 'yes') updatedScores[IntelligenceType.Interpersonal] *= 1.1;
-    if (answers.q3 === 'no') updatedScores[IntelligenceType.Intrapersonal] *= 1.1;
-
-    const rawTotal = Object.values(updatedScores).reduce((sum, s) => sum + s, 0);
-    setIqSummary(getIQSummary(rawTotal));
-
-    const totalScore = Object.values(updatedScores).reduce((sum, s) => sum + s, 0);
-    const report: TestResult[] = Object.entries(updatedScores).map(([key, value]) => ({
-        intelligence: key as IntelligenceType,
-        score: totalScore > 0 ? Math.round((value / totalScore) * 100) : 0,
-    })).sort((a, b) => b.score - a.score);
-
-    setFinalReport(report);
-    setScreen('REPORT');
-  }, [scores]);
+    const iq = calculateQI(testResults);
+    const memoryHealth = calculateMemoryHealth(testResults);
+    
+    const newTestResult: ComprehensiveTestResult = {
+      date: new Date().toISOString(),
+      results: testResults,
+      iq,
+      memoryHealth,
+    };
+    
+    if (!isGuest && user) {
+      const userDocRef = doc(db, 'users', user.uid);
+      await updateDoc(userDocRef, {
+        testHistory: arrayUnion(newTestResult),
+      });
+      const updatedDoc = await getDoc(userDocRef);
+      if (updatedDoc.exists()) setUserData(updatedDoc.data() as UserData);
+    } else {
+      setUserData(prev => prev ? ({ ...prev, testHistory: [...prev.testHistory, newTestResult]}) : null);
+    }
+    
+    setFlowScreen('report');
+  }, [userData, testResults, isGuest, user]);
 
   const handleSelectToDevelop = useCallback((intelligences: IntelligenceType[]) => {
     setIntelligencesToDevelop(intelligences);
-    setScreen('RECOMMENDATIONS');
+    setFlowScreen('recommendations');
   }, []);
   
-  const restartTest = useCallback(() => {
-    setUserProfile(null);
-    setScores(INITIAL_SCORES);
-    setTestOrder([]);
-    setCurrentTestIndex(0);
-    setAssessmentAnswers({});
-    setFinalReport(null);
-    setIqSummary('');
-    setIntelligencesToDevelop([]);
-    setTrainingIntelligence(null);
-    setScreen('HOME');
+  const handleSelectIntelligenceToTrain = useCallback((intelligence: IntelligenceType) => {
+    setTrainingIntelligence(intelligence);
+    setFlowScreen('training-session');
   }, []);
 
-  const currentIntelligence = useMemo(() => testOrder[currentTestIndex], [testOrder, currentTestIndex]);
+  const handleTrainingSessionComplete = useCallback((record: GameHistoryRecord) => {
+    setTrainingIntelligence(null);
+    setLastTrainingGame(record);
+    setFlowScreen('training-report');
+  }, []);
+  
+  const handleRandomTrainingSessionComplete = useCallback((record: GameHistoryRecord) => {
+      setLastTrainingGame(record);
+      setFlowScreen('training-report');
+  }, []);
 
-  const renderScreen = () => {
-    switch (screen) {
-      case 'HOME':
-        return <HomeScreen onStart={startTest} onStartTrain={handleStartTrain} />;
-      case 'PROFILE':
-        return <ProfileScreen onSubmit={handleProfileSubmit} />;
-      case 'TEST':
-        return <TestScreen 
-                  intelligence={currentIntelligence} 
-                  onComplete={handleGameComplete} 
-                  progress={((currentTestIndex + 1) / testOrder.length) * 100} />;
-      case 'ASSESSMENT':
-        return <SelfAssessmentScreen onComplete={handleAssessmentComplete} />;
-      case 'REPORT':
-        return finalReport && <ReportScreen results={finalReport} iqSummary={iqSummary} onSelectToDevelop={handleSelectToDevelop} />;
-      case 'RECOMMENDATIONS':
-        return finalReport && userProfile && <RecommendationsScreen 
-                  results={finalReport} 
-                  profile={userProfile} 
-                  toDevelop={intelligencesToDevelop}
-                  onRestart={restartTest} />;
-      case 'TRAIN':
-        return <TrainScreen onSelect={handleSelectTraining} onBack={restartTest} />;
-      case 'TRAINING_SESSION':
-        return trainingIntelligence && <TrainingSessionScreen intelligence={trainingIntelligence} onExit={handleExitTraining} />;
-      default:
-        return <HomeScreen onStart={startTest} onStartTrain={handleStartTrain} />;
+  const renderContent = () => {
+    if (!userData) return null;
+
+    const { profile } = userData;
+    const ageGroup = getAgeGroup(profile.age);
+
+    if (flowScreen) {
+      switch (flowScreen) {
+        case 'test':
+          return <TestScreen age={profile.age} ageGroup={ageGroup} onComplete={handleTestComplete} addGameRecord={addGameRecord} />;
+        case 'self-assessment':
+          return <SelfAssessmentScreen onComplete={handleSelfAssessmentComplete} />;
+        case 'report':
+          return <ReportScreen results={testResults} iqSummary={iqSummary} onSelectToDevelop={handleSelectToDevelop} />;
+        case 'recommendations':
+          return <RecommendationsScreen results={testResults} profile={profile} toDevelop={intelligencesToDevelop} onRestart={resetTestFlow} onGoToTrain={() => { setFlowScreen(null); setActiveTab('train'); }} isGuest={isGuest} onRegister={() => { setIsGuest(false); setAppScreen('auth'); }} onBackToHome={resetTestFlow} />;
+        case 'training-session':
+          if (!trainingIntelligence) return null;
+          return <TrainingSessionScreen intelligence={trainingIntelligence} age={profile.age} ageGroup={ageGroup} onComplete={handleTrainingSessionComplete} onBack={() => setFlowScreen(null)} addGameRecord={addGameRecord} difficulty={difficulty} />;
+        case 'random-training':
+          return <RandomTrainingScreen age={profile.age} ageGroup={ageGroup} onComplete={handleRandomTrainingSessionComplete} onBack={() => setFlowScreen(null)} addGameRecord={addGameRecord} difficulty={difficulty} />;
+        case 'training-report':
+          return <TrainingReportScreen gameRecord={lastTrainingGame} onContinue={() => setFlowScreen(null)} />;
+      }
+    }
+
+    switch (activeTab) {
+      case 'home':
+        return <HomeScreen userData={userData} isGuest={isGuest} onStartTest={() => setFlowScreen('test')} />;
+      case 'train':
+        return <TrainScreen onSelectIntelligence={handleSelectIntelligenceToTrain} onStartRandomTraining={() => setFlowScreen('random-training')} difficulty={difficulty} onDifficultyChange={setDifficulty} />;
+      case 'profile':
+        return <ProfileScreen userData={userData} onLogout={handleLogout} />;
     }
   };
 
+  if (isLoading) {
+    return <div className="min-h-screen flex items-center justify-center"><Loader text="Carregando..." /></div>;
+  }
+  
+  if (appScreen === 'auth' || !userData) {
+      return <AuthScreen onLoginSuccess={handleLoginSuccess} onGuestContinue={handleGuestContinue} />;
+  }
+
+  const showMusicToggle = (activeTab === 'home' || activeTab === 'train') && !flowScreen && !isGuest;
+
   return (
-    <div className="min-h-screen bg-gradient-to-br from-slate-900 to-blue-900 p-4 sm:p-6 lg:p-8 flex items-center justify-center font-sans">
-      <div className="w-full max-w-4xl mx-auto">
-        {renderScreen()}
-      </div>
-    </div>
+    <TTSProvider>
+      <MusicProvider>
+        <div className="flex flex-col min-h-screen">
+          <main className="flex-grow p-4 sm:p-8">
+              <div key={`${activeTab}-${flowScreen}`} className="max-w-4xl mx-auto animate-fade-in-up">
+                {renderContent()}
+              </div>
+          </main>
+          {showMusicToggle && <MusicToggleButton />}
+          {!flowScreen && !isGuest && (
+             <TabBar activeTab={activeTab} onTabChange={setActiveTab} />
+          )}
+        </div>
+      </MusicProvider>
+    </TTSProvider>
   );
-};
+}
 
 export default App;

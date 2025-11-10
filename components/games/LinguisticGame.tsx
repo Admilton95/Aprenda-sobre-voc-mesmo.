@@ -1,63 +1,63 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import Button from '../ui/Button';
-import GameCompletionOverlay from '../ui/GameCompletionOverlay';
+import { GameResult, Difficulty } from '../../types';
+import { AgeGroup } from '../../utils/age';
+import { useTTS } from '../../contexts/TTSContext';
+import TTSButton from '../ui/TTSButton';
 
 interface GameProps {
-  onComplete: (score: number) => void;
-  playSound: (isCorrect: boolean) => void;
+  onGameEnd: (result: GameResult) => void;
+  age: number;
+  ageGroup: AgeGroup;
+  difficulty: Difficulty;
 }
 
-const questions = [
-  { sentence: 'O oposto de "rápido" é ___.', answer: 'lento', options: ['devagar', 'longo', 'curto'] },
-  { sentence: 'Um sinônimo de "feliz" é ___.', answer: 'contente', options: ['triste', 'zangado', 'cansado'] },
-  { sentence: 'A casa era muito ___, com vários quartos.', answer: 'espaçosa', options: ['pequena', 'apertada', 'escura'] },
-  { sentence: 'Ele é um aluno ___, sempre tira boas notas.', answer: 'dedicado', options: ['preguiçoso', 'distraído', 'barulhento'] },
-  { sentence: 'Para abrir a porta, você precisa da ___.', answer: 'chave', options: ['janela', 'parede', 'mesa'] },
-];
+const getChallenge = (ageGroup: AgeGroup, difficulty: Difficulty) => {
+    const challenges = {
+        normal: {
+            child: { question: "Qual palavra rima com 'PÃO'?", options: ["MÃO", "PÉ", "SOL"], answer: "MÃO" },
+            'pre-teen': { question: "Qual é o sinônimo de 'FELIZ'?", options: ["Triste", "Alegre", "Cansado"], answer: "Alegre" },
+            teen: { question: "Complete a frase: 'Penso, logo ___.'", options: ["Corro", "Como", "Existo"], answer: "Existo" },
+            'young-adult': { question: "O que significa a expressão 'pôr a mão no fogo'?", options: ["Gostar de calor", "Confiar muito em alguém", "Se queimar"], answer: "Confiar muito em alguém" },
+            adult: { question: "Qual figura de linguagem está em 'Aquele homem é uma raposa'?", options: ["Metáfora", "Hipérbole", "Ironia"], answer: "Metáfora" },
+        },
+        expert: {
+            child: { question: "Qual é o contrário de 'GRANDE'?", options: ["Pequeno", "Enorme", "Largo"], answer: "Pequeno" },
+            'pre-teen': { question: "Qual palavra está escrita incorretamente?", options: ["Excessão", "Viagem", "Consciência"], answer: "Excessão" },
+            teen: { question: "O que é um palíndromo?", options: ["Uma palavra engraçada", "Uma frase que insulta", "Lê-se igual de trás pra frente"], answer: "Lê-se igual de trás pra frente" },
+            'young-adult': { question: "Qual é o antônimo de 'efêmero'?", options: ["Breve", "Fugaz", "Perene"], answer: "Perene" },
+            adult: { question: "Na frase 'O silêncio era um grito', qual a figura de linguagem?", options: ["Paradoxo", "Eufemismo", "Pleonasmo"], answer: "Paradoxo" },
+        }
+    };
+    return challenges[difficulty][ageGroup];
+};
 
-const LinguisticGame: React.FC<GameProps> = ({ onComplete, playSound }) => {
-  const [currentQuestionIndex, setCurrentQuestionIndex] = useState(0);
-  const [score, setScore] = useState(0);
-  const [isGameFinished, setIsGameFinished] = useState(false);
-  
-  const shuffledQuestions = useMemo(() => [...questions].sort(() => 0.5 - Math.random()), []);
+const LinguisticGame: React.FC<GameProps> = ({ onGameEnd, ageGroup, difficulty }) => {
+  const challenge = useMemo(() => getChallenge(ageGroup, difficulty), [ageGroup, difficulty]);
+  const [startTime] = useState(Date.now());
+  const { speak } = useTTS();
 
-  const finishGame = (finalScore: number) => {
-    setScore(finalScore);
-    setIsGameFinished(true);
-  }
+  useEffect(() => {
+    speak(challenge.question);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [challenge.question]);
 
   const handleAnswer = (option: string) => {
-    const isCorrect = option === shuffledQuestions[currentQuestionIndex].answer;
-    playSound(isCorrect);
-    
-    const updatedScore = score + (isCorrect ? 1 : 0);
-
-    const nextIndex = currentQuestionIndex + 1;
-    if (nextIndex < shuffledQuestions.length) {
-      setScore(updatedScore);
-      setCurrentQuestionIndex(nextIndex);
-    } else {
-      finishGame(updatedScore);
-    }
+    const durationSeconds = Math.round((Date.now() - startTime) / 1000);
+    const isCorrect = option === challenge.answer;
+    const score = isCorrect ? Math.max(100 - durationSeconds * 5, 20) : 10;
+    onGameEnd({ score, durationSeconds });
   };
-  
-  const currentQuestion = shuffledQuestions[currentQuestionIndex];
-  const options = useMemo(() => 
-    [...currentQuestion.options, currentQuestion.answer].sort(() => Math.random() - 0.5), 
-    [currentQuestion]
-  );
 
   return (
-    <div className="text-center relative">
-       {isGameFinished && <GameCompletionOverlay isSuccess={score > 3} onComplete={() => onComplete(score * 20)} />}
-      <h3 className="text-xl font-bold mb-6 text-slate-200">Complete a frase</h3>
-      <p className="text-2xl my-8 bg-slate-700/50 p-6 rounded-lg min-h-[8rem] flex items-center justify-center">
-        {currentQuestion.sentence}
+    <div className="text-center p-4 w-full max-w-lg">
+      <p className="text-lg font-semibold text-slate-700 mb-6 flex items-center justify-center gap-2">
+        {challenge.question}
+        <TTSButton text={challenge.question} />
       </p>
-      <div className="grid grid-cols-2 gap-4">
-        {options.map(opt => (
-          <Button key={opt} onClick={() => handleAnswer(opt)} variant="secondary" className="text-xl">
+      <div className="grid grid-cols-1 gap-4">
+        {challenge.options.map(opt => (
+          <Button key={opt} onClick={() => handleAnswer(opt)} variant="secondary">
             {opt}
           </Button>
         ))}
